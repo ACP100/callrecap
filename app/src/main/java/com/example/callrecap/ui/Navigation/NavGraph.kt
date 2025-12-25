@@ -1,4 +1,4 @@
-package com.example.callrecap.ui.navigation
+package com.example.callrecap.ui.Navigation
 
 import androidx.compose.animation.*
 import androidx.compose.runtime.Composable

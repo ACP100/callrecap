@@ -11,9 +11,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
-import com.example.callrecap.ui.navigation.AppNavGraph
+import com.example.callrecap.ui.Navigation.AppNavGraph
 import com.example.callrecap.ui.theme.CallRecapTheme
-import com.example.callrecap.ui.screen.CallLogScreen
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint

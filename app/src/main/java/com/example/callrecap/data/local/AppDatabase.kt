@@ -1,37 +1,3 @@
-//package com.example.callrecap.data.local
-//
-//import androidx.room.Database
-//import androidx.room.Room
-//import androidx.room.RoomDatabase
-//import android.content.Context
-//import androidx.room.TypeConverters
-//
-//@Database(
-//    entities = [CallLogEntity::class],
-//    version = 1,
-//    exportSchema = false
-//)
-//@TypeConverters(DateConverters::class) // <--- Add this line
-//abstract class AppDatabase : RoomDatabase() {
-//    abstract fun callLogDao(): CallLogDao
-//
-//    companion object {
-//        @Volatile
-//        private var INSTANCE: AppDatabase? = null
-//
-//        fun getDatabase(context: Context): AppDatabase {
-//            return INSTANCE ?: synchronized(this) {
-//                val instance = Room.databaseBuilder(
-//                    context.applicationContext,
-//                    AppDatabase::class.java,
-//                    "call_log_database"
-//                ).build()
-//                INSTANCE = instance
-//                instance
-//            }
-//        }
-//    }
-//}
 package com.example.callrecap.data.local
 
 import androidx.room.Database
