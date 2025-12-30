@@ -96,4 +96,12 @@ dependencies {
     implementation("javax.inject:javax.inject:1")
     implementation("androidx.compose.foundation:foundation:1.6.0")
     implementation("androidx.compose.foundation:foundation-layout:1.6.0")
+    implementation ("androidx.datastore:datastore-preferences:1.0.0")
+    implementation ("com.google.code.gson:gson:2.10.1")
+
+    // Also make sure you have Room for database
+    implementation ("androidx.room:room-runtime:2.6.0")
+    implementation ("androidx.room:room-ktx:2.6.0")
+    kapt ("androidx.room:room-compiler:2.6.0")
+    implementation("androidx.compose.material3:material3:1.3.0")
 }

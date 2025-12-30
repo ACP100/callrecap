@@ -134,7 +134,9 @@ interface CallLogDao {
     @Query("DELETE FROM call_logs")
     suspend fun deleteAll()
 
-    // Add these functions to your CallLogDao interface:
+    // NEW: Delete only a specific year's data (more efficient than deleteAll)
+    @Query("DELETE FROM call_logs WHERE year = :year")
+    suspend fun deleteCallLogsByYear(year: Int)
 
     @Query("""
     SELECT 

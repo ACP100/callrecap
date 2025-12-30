@@ -828,13 +828,13 @@ fun ClosingCTAPage(onClose: () -> Unit) {
             color = Color.White.copy(alpha = 0.8f),
             textAlign = TextAlign.Center
         )
-
-        Button(
-            onClick = onClose,
-            colors = ButtonDefaults.buttonColors(containerColor = Color.White)
-        ) {
-            Text("Done", color = Color.Black, fontWeight = FontWeight.Bold)
-        }
+//
+//        Button(
+//            onClick = onClose,
+//            colors = ButtonDefaults.buttonColors(containerColor = Color.White)
+//        ) {
+//            Text("Done", color = Color.Black, fontWeight = FontWeight.Bold)
+//        }
     }
 }
 

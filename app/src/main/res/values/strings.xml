@@ -1,3 +1,8 @@
 <resources>
     <string name="app_name">Call Recap</string>
+    <string name="permission_needed_title">Permissions Needed</string>
+    <string name="permission_needed_description">This app needs permission to read your call log and contacts to generate your yearly recap. Your data stays on your device and is not shared.</string>
+    <string name="grant_permission">Grant Permissions</string>
+    <string name="deny_permission">Use Without Permissions</string>
+    <string name="loading">Loading...</string>
 </resources>

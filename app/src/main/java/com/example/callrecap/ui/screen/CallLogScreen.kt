@@ -31,6 +31,10 @@ import com.example.callrecap.data.model.YearRecap
 import com.example.callrecap.viewmodel.CallLogViewModel
 import java.util.*
 
+
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CallLogScreen(onOpenRecap: () -> Unit) {
@@ -38,12 +42,19 @@ fun CallLogScreen(onOpenRecap: () -> Unit) {
 
     val yearRecap by viewModel.yearRecap.collectAsStateWithLifecycle()
     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
 
     var selectedYear by remember { mutableStateOf(Calendar.getInstance().get(Calendar.YEAR)) }
 
+    // Load data when year changes
     LaunchedEffect(selectedYear) {
         viewModel.loadYearRecap(selectedYear)
+    }
+
+    // Optional: Preload adjacent years for smoother navigation
+    LaunchedEffect(selectedYear) {
+        viewModel.preloadAdjacentYears(selectedYear)
     }
 
     // Animated gradient background
@@ -75,20 +86,24 @@ fun CallLogScreen(onOpenRecap: () -> Unit) {
         Scaffold(
             containerColor = Color.Transparent,
         ) { paddingValues ->
-            Box(
+            PullToRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = { viewModel.refreshYearRecap(selectedYear) },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(paddingValues)
             ) {
                 when {
-                    isLoading -> LoadingState()
+                    isLoading && yearRecap == null -> LoadingState()
                     !errorMessage.isNullOrEmpty() -> ErrorState(errorMessage ?: "Unknown error") {
                         viewModel.loadYearRecap(selectedYear)
                     }
                     yearRecap != null -> ContentState(
                         recap = yearRecap!!,
                         selectedYear = selectedYear,
-                        onYearChanged = { selectedYear = it },
+                        onYearChanged = {
+                            selectedYear = it
+                        },
                         onOpenRecap = onOpenRecap
                     )
                     else -> EmptyState { viewModel.loadYearRecap(selectedYear) }
