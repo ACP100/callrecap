@@ -48,66 +48,21 @@ class CacheManager @Inject constructor(
     }
     
     /**
-     * Check if we need to refresh call logs from system
+     * Time of the newest call already copied into the database
      */
-    fun shouldRefreshCallLogs(year: Int, refreshIntervalMs: Long = defaultCacheValidityMs): Boolean {
-        val lastSync = getLastSyncYear(year)
-        return lastSync == 0L || System.currentTimeMillis() - lastSync > refreshIntervalMs
-    }
-    
-    /**
-     * Get the last sync timestamp for a specific year
-     */
-    fun getLastSyncYear(year: Int): Long {
-        return prefs.getLong("last_sync_$year", 0L)
-    }
-    
-    /**
-     * Update the last sync timestamp for a specific year
-     */
-    fun updateLastSyncYear(year: Int) {
+    fun getNewestSyncedCall(): Long = prefs.getLong("newest_synced_call", 0L)
+
+    fun updateNewestSyncedCall(timestamp: Long) {
         prefs.edit()
-            .putLong("last_sync_$year", System.currentTimeMillis())
+            .putLong("newest_synced_call", maxOf(timestamp, getNewestSyncedCall()))
             .apply()
     }
-    
-    /**
-     * Get the call logs count stored in database for a year
-     */
-    fun getStoredCallCount(year: Int): Int {
-        return prefs.getInt("call_count_$year", 0)
-    }
-    
-    /**
-     * Update the stored call count for a year
-     */
-    fun updateStoredCallCount(year: Int, count: Int) {
-        prefs.edit()
-            .putInt("call_count_$year", count)
-            .apply()
-    }
-    
-    /**
-     * Clear in-memory cache for a specific year
-     */
-    suspend fun invalidateRecapCache(year: Int) = cacheMutex.withLock {
-        recapCache.remove(year)
-    }
-    
+
     /**
      * Clear all in-memory caches
      */
     suspend fun clearAllRecapCaches() = cacheMutex.withLock {
         recapCache.clear()
-    }
-    
-    /**
-     * Force refresh flag - useful for pull-to-refresh
-     */
-    fun markForceRefresh(year: Int) {
-        prefs.edit()
-            .putLong("last_sync_$year", 0L)
-            .apply()
     }
     
     /**

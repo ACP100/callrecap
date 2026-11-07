@@ -18,50 +18,30 @@ class CallLogRepository @Inject constructor(
     private val dao = database.callLogDao()
 
     /**
-     * Get YearRecap with intelligent caching
-     * 1. Check in-memory cache first
-     * 2. If not in memory, check if DB is fresh enough
-     * 3. If DB is stale, refresh from system call logs
+     * Get YearRecap, syncing first if the phone has calls we haven't stored.
+     * forceRefresh re-reads everything so renamed contacts are picked up too.
      */
     suspend fun getYearRecap(year: Int, forceRefresh: Boolean = false): YearRecap = withContext(Dispatchers.IO) {
-        // Step 1: Check in-memory cache (fastest)
-        if (!forceRefresh) {
-            cacheManager.getCachedRecap(year)?.let { cachedRecap ->
-                return@withContext cachedRecap
-            }
+        val syncedUpTo = if (forceRefresh) 0L else cacheManager.getNewestSyncedCall()
+        if (forceRefresh || callLogReader.newestCallTime() > syncedUpTo) {
+            syncCalls(syncedUpTo)
         }
-        
-        // Step 2: Check if we need to refresh from system call logs
-        if (forceRefresh || cacheManager.shouldRefreshCallLogs(year)) {
-            refreshCallLogsFromSystem(year)
-        }
-        
-        // Step 3: Compute recap from database
-        val recap = computeYearRecap(year)
-        
-        // Step 4: Cache the result in memory
-        cacheManager.cacheRecap(year, recap)
-        
-        return@withContext recap
+
+        cacheManager.getCachedRecap(year)
+            ?: computeYearRecap(year).also { cacheManager.cacheRecap(year, it) }
     }
 
-    /**
-     * Refresh call logs from system (only for specific year)
-     * This is optimized to only delete/insert data for the specific year
-     */
-    private suspend fun refreshCallLogsFromSystem(year: Int) = withContext(Dispatchers.IO) {
-        // Read fresh call logs from system
-        val callLogs = callLogReader.readCallLogsForYear(year)
-        
-        // Delete only the specific year's data instead of all data
-        dao.deleteCallLogsByYear(year)
-        
-        // Insert new data
-        dao.insertAll(callLogs)
-        
-        // Update cache metadata
-        cacheManager.updateLastSyncYear(year)
-        cacheManager.updateStoredCallCount(year, callLogs.size)
+    /** Copies every call the phone still has, for the daily background sync */
+    suspend fun syncAllCalls() = withContext(Dispatchers.IO) { syncCalls(0L) }
+
+    private suspend fun syncCalls(sinceMillis: Long) {
+        val calls = callLogReader.readCalls(sinceMillis)
+
+        // Add or update, never delete: the phone drops old calls, so this copy may be the only one left
+        dao.insertAll(calls)
+
+        calls.maxOfOrNull { it.timestamp }?.let(cacheManager::updateNewestSyncedCall)
+        cacheManager.clearAllRecapCaches()
     }
 
     /**
@@ -72,17 +52,18 @@ class CallLogRepository @Inject constructor(
         val longestCallDuration = dao.getLongestCallDuration(year) ?: 0L
         val busiestHour = dao.getBusiestHour(year)
         val busiestMonth = dao.getBusiestMonth(year)
-        val busiestDay = dao.getBusiestDayOfWeek(year.toString()) ?: "Unknown"
-        val busiestDayCallCount = dao.getBusiestDayCallCount(year.toString()) ?: 0
-        val longestCallContact = dao.getLongestCallContact(year.toString()) ?: "Unknown"
+        val busiestDay = dao.getBusiestDayOfWeek(year) ?: "Unknown"
+        val busiestDayCallCount = dao.getBusiestDayCallCount(year) ?: 0
+        val longestCallContact = dao.getLongestCallContact(year) ?: "Unknown"
 
         YearRecap(
             year = year,
             totalCalls = dao.getTotalCallsCount(year),
+            conversations = dao.getConversationCount(year),
             totalDuration = totalDuration,
-            incomingCalls = dao.getCallTypeCount(year, 1),
-            outgoingCalls = dao.getCallTypeCount(year, 2),
-            missedCalls = dao.getCallTypeCount(year, 3),
+            incomingCalls = dao.getCallTypeCount(year, listOf(1, 7)),
+            outgoingCalls = dao.getCallTypeCount(year, listOf(2)),
+            missedCalls = dao.getCallTypeCount(year, listOf(3, 4, 5)),
             totalUniqueContacts = dao.getTotalUniqueContacts(year),
             topContactsOverall = dao.getTopContactsOverall(year),
             topCalledContacts = dao.getTopCalledContacts(year),
@@ -96,18 +77,17 @@ class CallLogRepository @Inject constructor(
             differentPeopleCalledYou = dao.getUniqueIncomingContacts(year),
             busiestDay = busiestDay,
             busiestDayCallCount = busiestDayCallCount,
-            longestCallContact = longestCallContact
+            longestCallContact = longestCallContact,
+            callsByMonth = dao.getCallsByMonth(year),
+            callsByHour = dao.getCallsByHour(year),
+            earliestYear = minOf(dao.getEarliestYear() ?: year, year)
         )
     }
 
     /**
      * Force refresh - useful for pull-to-refresh
      */
-    suspend fun forceRefresh(year: Int) = withContext(Dispatchers.IO) {
-        cacheManager.invalidateRecapCache(year)
-        cacheManager.markForceRefresh(year)
-        getYearRecap(year, forceRefresh = true)
-    }
+    suspend fun forceRefresh(year: Int) = getYearRecap(year, forceRefresh = true)
 
     /**
      * Clear all cached data (for settings/debugging)
@@ -115,12 +95,5 @@ class CallLogRepository @Inject constructor(
     suspend fun clearAllCache() = withContext(Dispatchers.IO) {
         cacheManager.clearAllRecapCaches()
         dao.deleteAll()
-    }
-    
-    /**
-     * Pre-load data for a year in background
-     */
-    suspend fun preloadYear(year: Int) = withContext(Dispatchers.IO) {
-        getYearRecap(year)
     }
 }

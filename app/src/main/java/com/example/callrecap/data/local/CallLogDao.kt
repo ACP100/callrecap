@@ -8,6 +8,9 @@ import com.example.callrecap.data.model.TopContact
 import kotlinx.coroutines.flow.Flow
 import androidx.room.ColumnInfo
 
+// Calls that really happened: incoming, outgoing, answered on another device
+private const val TALKED = "call_type IN (1, 2, 7)"
+
 @Dao
 interface CallLogDao {
 
@@ -23,21 +26,28 @@ interface CallLogDao {
     @Query("SELECT * FROM call_logs WHERE year = :year AND month = :month ORDER BY call_date DESC")
     fun getCallLogsByMonth(year: Int, month: Int): Flow<List<CallLogEntity>>
 
-    @Query("SELECT COUNT(*) FROM call_logs WHERE year = :year")
+    // Blocked calls (type 6) never rang, so they aren't part of the user's year
+    @Query("SELECT COUNT(*) FROM call_logs WHERE year = :year AND call_type != 6")
     suspend fun getTotalCallsCount(year: Int): Int
 
-    @Query("SELECT SUM(call_duration) FROM call_logs WHERE year = :year")
+    @Query("SELECT COUNT(*) FROM call_logs WHERE year = :year AND call_duration > 0 AND $TALKED")
+    suspend fun getConversationCount(year: Int): Int
+
+    @Query("SELECT SUM(call_duration) FROM call_logs WHERE year = :year AND $TALKED")
     suspend fun getTotalCallDuration(year: Int): Long?
 
-    @Query("SELECT COUNT(*) FROM call_logs WHERE year = :year AND call_type = :callType")
-    suspend fun getCallTypeCount(year: Int, callType: Int): Int
+    @Query("SELECT COUNT(*) FROM call_logs WHERE year = :year AND call_type IN (:callTypes)")
+    suspend fun getCallTypeCount(year: Int, callTypes: List<Int>): Int
+
+    @Query("SELECT MIN(year) FROM call_logs")
+    suspend fun getEarliestYear(): Int?
 
     @Query("""
         SELECT 
             hour, 
             COUNT(*) AS call_count
         FROM call_logs 
-        WHERE year = :year 
+        WHERE year = :year AND $TALKED
         GROUP BY hour 
         ORDER BY hour
     """)
@@ -48,7 +58,7 @@ interface CallLogDao {
             month, 
             COUNT(*) AS call_count
         FROM call_logs 
-        WHERE year = :year 
+        WHERE year = :year AND $TALKED
         GROUP BY month 
         ORDER BY month
     """)
@@ -57,31 +67,32 @@ interface CallLogDao {
     // Top contacts overall
     @Query("""
         SELECT 
-            COALESCE(contact_name, phone_number) as contact_name,
+            COALESCE(contact_name, normalized_number) as contact_name,
             phone_number as phone_number,
             COUNT(*) as call_count,
             SUM(call_duration) as total_duration
         FROM call_logs
-        WHERE year = :year
-        GROUP BY phone_number
+        WHERE year = :year AND call_type != 6
+        GROUP BY COALESCE(contact_name, normalized_number)
         ORDER BY call_count DESC
         LIMIT 10
     """)
     suspend fun getTopContactsOverall(year: Int): List<TopContact>
 
-    @Query("SELECT COUNT(DISTINCT phone_number) FROM call_logs WHERE year = :year")
+    // People actually spoken to, so unanswered and missed calls don't count
+    @Query("SELECT COUNT(DISTINCT COALESCE(contact_name, normalized_number)) FROM call_logs WHERE year = :year AND call_duration > 0")
     suspend fun getTotalUniqueContacts(year: Int): Int
 
     // Top contacts you called (outgoing calls)
     @Query("""
         SELECT 
-            COALESCE(contact_name, phone_number) as contact_name,
+            COALESCE(contact_name, normalized_number) as contact_name,
             phone_number as phone_number,
             COUNT(*) as call_count,
             SUM(call_duration) as total_duration
         FROM call_logs
         WHERE year = :year AND call_type = 2
-        GROUP BY phone_number
+        GROUP BY COALESCE(contact_name, normalized_number)
         ORDER BY call_count DESC
         LIMIT 10
     """)
@@ -90,25 +101,25 @@ interface CallLogDao {
     // Top contacts who called you (incoming calls)
     @Query("""
         SELECT 
-            COALESCE(contact_name, phone_number) as contact_name,
+            COALESCE(contact_name, normalized_number) as contact_name,
             phone_number as phone_number,
             COUNT(*) as call_count,
             SUM(call_duration) as total_duration
         FROM call_logs
         WHERE year = :year AND call_type = 1
-        GROUP BY phone_number
+        GROUP BY COALESCE(contact_name, normalized_number)
         ORDER BY call_count DESC
         LIMIT 10
     """)
     suspend fun getTopReceivedContacts(year: Int): List<TopContact>
 
-    @Query("SELECT MAX(call_duration) FROM call_logs WHERE year = :year")
+    @Query("SELECT MAX(call_duration) FROM call_logs WHERE year = :year AND $TALKED")
     suspend fun getLongestCallDuration(year: Int): Long?
 
     @Query("""
         SELECT hour 
         FROM call_logs 
-        WHERE year = :year 
+        WHERE year = :year AND $TALKED
         GROUP BY hour 
         ORDER BY COUNT(*) DESC 
         LIMIT 1
@@ -118,35 +129,31 @@ interface CallLogDao {
     @Query("""
         SELECT month 
         FROM call_logs 
-        WHERE year = :year 
+        WHERE year = :year AND $TALKED
         GROUP BY month 
         ORDER BY COUNT(*) DESC 
         LIMIT 1
     """)
     suspend fun getBusiestMonth(year: Int): Int?
 
-    @Query("SELECT COUNT(DISTINCT phone_number) FROM call_logs WHERE year = :year AND call_type = 2")
+    @Query("SELECT COUNT(DISTINCT COALESCE(contact_name, normalized_number)) FROM call_logs WHERE year = :year AND call_type = 2")
     suspend fun getUniqueOutgoingContacts(year: Int): Int
 
-    @Query("SELECT COUNT(DISTINCT phone_number) FROM call_logs WHERE year = :year AND call_type = 1")
+    @Query("SELECT COUNT(DISTINCT COALESCE(contact_name, normalized_number)) FROM call_logs WHERE year = :year AND call_type = 1")
     suspend fun getUniqueIncomingContacts(year: Int): Int
 
     @Query("DELETE FROM call_logs")
     suspend fun deleteAll()
 
-    // NEW: Delete only a specific year's data (more efficient than deleteAll)
-    @Query("DELETE FROM call_logs WHERE year = :year")
-    suspend fun deleteCallLogsByYear(year: Int)
-
     @Query("""
     SELECT 
-        COALESCE(contact_name, phone_number) as contact_name,
+        COALESCE(contact_name, normalized_number) as contact_name,
         phone_number as phone_number,
         COUNT(*) as call_count,
         SUM(call_duration) as total_duration
     FROM call_logs
     WHERE year = :year AND call_type = 1
-    GROUP BY phone_number
+    GROUP BY COALESCE(contact_name, normalized_number)
     ORDER BY call_count DESC
     LIMIT 10
 """)
@@ -166,17 +173,17 @@ interface CallLogDao {
         END as busiest_day
     FROM (
         SELECT 
-            CAST(strftime('%w', datetime(timestamp/1000, 'unixepoch')) AS INTEGER) + 1 as day_of_week,
+            CAST(strftime('%w', timestamp/1000, 'unixepoch', 'localtime') AS INTEGER) + 1 as day_of_week,
             COUNT(*) as call_count
-        FROM call_logs 
-        WHERE strftime('%Y', datetime(timestamp/1000, 'unixepoch')) = :year
-            AND call_type != 3
+        FROM call_logs
+        WHERE year = :year
+            AND $TALKED
         GROUP BY day_of_week
         ORDER BY call_count DESC
         LIMIT 1
     )
 """)
-    suspend fun getBusiestDayOfWeek(year: String): String?
+    suspend fun getBusiestDayOfWeek(year: Int): String?
 
     @Query("""
     SELECT MAX(call_count) as max_calls
@@ -184,27 +191,21 @@ interface CallLogDao {
         SELECT 
             COUNT(*) as call_count
         FROM call_logs 
-        WHERE strftime('%Y', datetime(timestamp/1000, 'unixepoch')) = :year
-            AND call_type != 3
-        GROUP BY CAST(strftime('%w', datetime(timestamp/1000, 'unixepoch')) AS INTEGER)
+        WHERE year = :year
+            AND $TALKED
+        GROUP BY strftime('%w', timestamp/1000, 'unixepoch', 'localtime')
     )
 """)
-    suspend fun getBusiestDayCallCount(year: String): Int?
+    suspend fun getBusiestDayCallCount(year: Int): Int?
 
     @Query("""
-    SELECT COALESCE(contact_name, phone_number) as contact_name
+    SELECT COALESCE(contact_name, normalized_number) as contact_name
     FROM call_logs 
-    WHERE strftime('%Y', datetime(timestamp/1000, 'unixepoch')) = :year
-        AND call_duration = (
-            SELECT MAX(call_duration) 
-            FROM call_logs 
-            WHERE strftime('%Y', datetime(timestamp/1000, 'unixepoch')) = :year
-                AND call_type != 3
-        )
-    ORDER BY timestamp DESC 
+    WHERE year = :year AND $TALKED
+    ORDER BY call_duration DESC, timestamp DESC
     LIMIT 1
 """)
-    suspend fun getLongestCallContact(year: String): String?
+    suspend fun getLongestCallContact(year: Int): String?
 
 }
 

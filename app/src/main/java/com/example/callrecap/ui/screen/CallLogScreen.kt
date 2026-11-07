@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -25,6 +26,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.callrecap.data.model.TopContact
 import com.example.callrecap.data.model.YearRecap
@@ -37,7 +40,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CallLogScreen(onOpenRecap: () -> Unit) {
+fun CallLogScreen(onOpenRecap: (Int) -> Unit) {
     val viewModel: CallLogViewModel = hiltViewModel()
 
     val yearRecap by viewModel.yearRecap.collectAsStateWithLifecycle()
@@ -45,16 +48,16 @@ fun CallLogScreen(onOpenRecap: () -> Unit) {
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
 
-    var selectedYear by remember { mutableStateOf(Calendar.getInstance().get(Calendar.YEAR)) }
+    var selectedYear by rememberSaveable { mutableStateOf(Calendar.getInstance().get(Calendar.YEAR)) }
 
     // Load data when year changes
     LaunchedEffect(selectedYear) {
         viewModel.loadYearRecap(selectedYear)
     }
 
-    // Optional: Preload adjacent years for smoother navigation
-    LaunchedEffect(selectedYear) {
-        viewModel.preloadAdjacentYears(selectedYear)
+    // Pick up calls made while the app was in the background
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.loadYearRecap(selectedYear)
     }
 
     // Animated gradient background
@@ -104,7 +107,7 @@ fun CallLogScreen(onOpenRecap: () -> Unit) {
                         onYearChanged = {
                             selectedYear = it
                         },
-                        onOpenRecap = onOpenRecap
+                        onOpenRecap = { onOpenRecap(selectedYear) }
                     )
                     else -> EmptyState { viewModel.loadYearRecap(selectedYear) }
                 }
@@ -137,6 +140,41 @@ fun LoadingState() {
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.primary
             )
+        }
+    }
+}
+
+@Composable
+fun PermissionRequiredState(onGrant: () -> Unit, onOpenSettings: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = Icons.Default.Phone,
+            contentDescription = null,
+            modifier = Modifier.size(80.dp),
+            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+        )
+        Spacer(modifier = Modifier.height(16.dp))
+        Text(
+            "CallRecap needs access to your call log and contacts to build your recap.",
+            style = MaterialTheme.typography.bodyLarge,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(24.dp))
+        Button(
+            onClick = onGrant,
+            modifier = Modifier.fillMaxWidth(0.7f)
+        ) {
+            Text("Allow access")
+        }
+        // Android stops showing the popup after repeated denials
+        TextButton(onClick = onOpenSettings) {
+            Text("Open settings")
         }
     }
 }
@@ -237,6 +275,8 @@ fun ContentState(
             item {
                 AnimatedYearSelector(
                     selectedYear = selectedYear,
+                    minYear = recap.earliestYear,
+                    maxYear = Calendar.getInstance().get(Calendar.YEAR),
                     onYearChanged = onYearChanged
                 )
             }
@@ -417,7 +457,12 @@ fun RecapPage(
 }
 
 @Composable
-fun AnimatedYearSelector(selectedYear: Int, onYearChanged: (Int) -> Unit) {
+fun AnimatedYearSelector(
+    selectedYear: Int,
+    minYear: Int,
+    maxYear: Int,
+    onYearChanged: (Int) -> Unit
+) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
@@ -434,11 +479,12 @@ fun AnimatedYearSelector(selectedYear: Int, onYearChanged: (Int) -> Unit) {
         ) {
             IconButton(
                 onClick = { onYearChanged(selectedYear - 1) },
+                enabled = selectedYear > minYear,
                 modifier = Modifier
                     .size(48.dp)
                     .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f), CircleShape)
             ) {
-                Icon(Icons.Default.KeyboardArrowLeft, "Previous year", tint = MaterialTheme.colorScheme.primary)
+                Icon(Icons.Default.KeyboardArrowLeft, "Previous year", tint = MaterialTheme.colorScheme.primary.copy(alpha = if (selectedYear > minYear) 1f else 0.3f))
             }
 
             Text(
@@ -451,11 +497,12 @@ fun AnimatedYearSelector(selectedYear: Int, onYearChanged: (Int) -> Unit) {
 
             IconButton(
                 onClick = { onYearChanged(selectedYear + 1) },
+                enabled = selectedYear < maxYear,
                 modifier = Modifier
                     .size(48.dp)
                     .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f), CircleShape)
             ) {
-                Icon(Icons.Default.KeyboardArrowRight, "Next year", tint = MaterialTheme.colorScheme.primary)
+                Icon(Icons.Default.KeyboardArrowRight, "Next year", tint = MaterialTheme.colorScheme.primary.copy(alpha = if (selectedYear < maxYear) 1f else 0.3f))
             }
         }
     }

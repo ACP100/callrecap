@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.callrecap.data.repository.CallLogRepository
 import com.example.callrecap.data.model.YearRecap
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,25 +30,14 @@ class CallLogViewModel @Inject constructor(
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
+    private var loadJob: Job? = null
+
     /**
      * Load year recap with intelligent caching
      * This will be fast after the first load
      */
     fun loadYearRecap(year: Int) {
-        viewModelScope.launch {
-            _isLoading.value = true
-            _errorMessage.value = null
-
-            try {
-                // Use the cached version if available
-                val recap = repository.getYearRecap(year, forceRefresh = false)
-                _yearRecap.value = recap
-            } catch (e: Exception) {
-                _errorMessage.value = "Failed to load call log: ${e.message}"
-            } finally {
-                _isLoading.value = false
-            }
-        }
+        startLoad(_isLoading, "Failed to load call log") { repository.getYearRecap(year) }
     }
 
     /**
@@ -54,33 +45,30 @@ class CallLogViewModel @Inject constructor(
      * This will re-read from system call logs
      */
     fun refreshYearRecap(year: Int) {
-        viewModelScope.launch {
-            _isRefreshing.value = true
-            _errorMessage.value = null
-
-            try {
-                repository.forceRefresh(year)
-                val recap = repository.getYearRecap(year, forceRefresh = false)
-                _yearRecap.value = recap
-            } catch (e: Exception) {
-                _errorMessage.value = "Failed to refresh: ${e.message}"
-            } finally {
-                _isRefreshing.value = false
-            }
-        }
+        startLoad(_isRefreshing, "Failed to refresh") { repository.forceRefresh(year) }
     }
 
-    /**
-     * Preload data for adjacent years (optional optimization)
-     */
-    fun preloadAdjacentYears(currentYear: Int) {
-        viewModelScope.launch {
+    // Only the newest request may update the screen, so a slow older year can't overwrite it
+    private fun startLoad(
+        progress: MutableStateFlow<Boolean>,
+        errorPrefix: String,
+        load: suspend () -> YearRecap
+    ) {
+        loadJob?.cancel()
+        _isLoading.value = false
+        _isRefreshing.value = false
+        progress.value = true
+        _errorMessage.value = null
+
+        loadJob = viewModelScope.launch {
             try {
-                // Preload previous and next year in background
-                launch { repository.preloadYear(currentYear - 1) }
-                launch { repository.preloadYear(currentYear + 1) }
+                _yearRecap.value = load()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                // Silent failure for background preloading
+                _errorMessage.value = "$errorPrefix: ${e.message}"
+            } finally {
+                if (coroutineContext[Job] === loadJob) progress.value = false
             }
         }
     }

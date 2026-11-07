@@ -1,9 +1,10 @@
 package com.example.callrecap.ui.screen
 
-import android.icu.util.Calendar
+import android.widget.Toast
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.*
 import androidx.compose.foundation.shape.CircleShape
@@ -12,17 +13,24 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.callrecap.util.hourLabel
+import com.example.callrecap.util.monthName
+import com.example.callrecap.util.shareRecap
 import com.example.callrecap.viewmodel.CallLogViewModel
 import kotlinx.coroutines.delay
 import androidx.compose.animation.core.tween
@@ -31,29 +39,34 @@ import androidx.compose.animation.core.EaseInOutSine
 import androidx.compose.animation.core.EaseOutCubic
 import androidx.compose.animation.core.EaseInOut
 import kotlinx.coroutines.launch
+import java.io.IOException
 
+
+private const val PAGE_COUNT = 14
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun RecapScreen(onClose: () -> Unit) {
+fun RecapScreen(selectedYear: Int, onClose: () -> Unit) {
     val viewModel: CallLogViewModel = hiltViewModel()
     val yearRecap by viewModel.yearRecap.collectAsStateWithLifecycle()
     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
 
-    val selectedYear = remember { Calendar.getInstance().get(Calendar.YEAR) }
-    val pagerState = rememberPagerState(pageCount = { 12 })
+    val pagerState = rememberPagerState(pageCount = { PAGE_COUNT })
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var paused by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(selectedYear) {
         viewModel.loadYearRecap(selectedYear)
     }
 
     // Auto-advance with pause on last page
-    LaunchedEffect(pagerState.currentPage, pagerState.isScrollInProgress) {
-        if (pagerState.currentPage < 11 && !pagerState.isScrollInProgress) {
+    LaunchedEffect(pagerState.currentPage, pagerState.isScrollInProgress, paused, isLoading) {
+        if (!isLoading && !paused && pagerState.currentPage < PAGE_COUNT - 1 && !pagerState.isScrollInProgress) {
             delay(4000)
             if (!pagerState.isScrollInProgress) {
-                pagerState.animateScrollToPage(pagerState.currentPage + 1)
+                // Outside this effect: scrolling changes its key, which would cancel the animation
+                scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
             }
         }
     }
@@ -71,17 +84,62 @@ fun RecapScreen(onClose: () -> Unit) {
                     state = pagerState,
                     modifier = Modifier.fillMaxSize()
                 ) { page ->
-                    RecapPageContent(page, data, pagerState)
+                    RecapPageContent(
+                        page = page,
+                        data = data,
+                        pagerState = pagerState,
+                        onShare = {
+                            paused = true
+                            scope.launch {
+                                try {
+                                    shareRecap(context, data)
+                                } catch (e: IOException) {
+                                    Toast.makeText(context, "Couldn't create the image", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
+                        onReplay = {
+                            paused = false
+                            scope.launch { pagerState.scrollToPage(0) }
+                        },
+                        onClose = onClose,
+                        modifier = Modifier.pointerInput(Unit) {
+                            // Left third goes back, right third goes forward, middle pauses
+                            detectTapGestures { tap ->
+                                val target = when {
+                                    tap.x < size.width / 3f -> pagerState.currentPage - 1
+                                    tap.x > size.width * 2 / 3f -> pagerState.currentPage + 1
+                                    else -> null
+                                }
+                                if (target == null) {
+                                    paused = !paused
+                                } else if (target in 0 until PAGE_COUNT) {
+                                    scope.launch { pagerState.animateScrollToPage(target) }
+                                }
+                            }
+                        }
+                    )
                 }
 
                 // Progress indicators
                 ProgressIndicators(
                     currentPage = pagerState.currentPage,
-                    pageCount = 12,
+                    pageCount = PAGE_COUNT,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 56.dp)
                 )
+
+                if (paused) {
+                    Text(
+                        text = "Paused",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.White.copy(alpha = 0.8f),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 48.dp)
+                    )
+                }
 
                 // Close button
                 CloseButton(
@@ -99,12 +157,16 @@ fun RecapScreen(onClose: () -> Unit) {
 fun RecapPageContent(
     page: Int,
     data: com.example.callrecap.data.model.YearRecap,
-    pagerState: PagerState
+    pagerState: PagerState,
+    onShare: () -> Unit,
+    onReplay: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = modifier.fillMaxSize()) {
         DynamicGradientBackground(page)
         AnimatedDecorativeElements(page)
-        AnimatedContentSection(page, data, pagerState)
+        AnimatedContentSection(page, data, pagerState, onShare, onReplay, onClose)
     }
 }
 @Composable
@@ -189,7 +251,10 @@ fun AnimatedDecorativeElements(page: Int) {
 fun AnimatedContentSection(
     page: Int,
     data: com.example.callrecap.data.model.YearRecap,
-    pagerState: PagerState
+    pagerState: PagerState,
+    onShare: () -> Unit,
+    onReplay: () -> Unit,
+    onClose: () -> Unit
 ) {
     val isCurrentPage = pagerState.settledPage == page
 
@@ -207,20 +272,19 @@ fun AnimatedContentSection(
         ) {
             when (page) {
                 0 -> WelcomePage(data.year)
-                1 -> StatPage("Total Calls", "${data.totalCalls}", "📞", "Conversations that mattered")
+                1 -> StatPage("Conversations", "${data.conversations}", "📞", "Calls that actually connected")
                 2 -> DifferentPeopleCalledPage(data)
                 3 -> MissedCallsPage(data)
                 4 -> CallDirectionSummaryPage(data)
-//                5 -> IncomingCallsPage(data)
                 5 -> TotalHoursPage(data)
                 6 -> TopCallerIntroPage()
                 7 -> TopCallersRankingPage(data)
-//                9 -> StatPage("Minutes", "${data.totalDuration / 60}", "⏱️", "Time well spent")
-                9 -> BusiestDayPage(data)
-                10 -> LongestCallPage(data)
-                8-> FinalPage(data)
-                11 -> ClosingCTAPage(onClose = {})
-
+                8 -> BusiestDayPage(data)
+                9 -> LongestCallPage(data)
+                10 -> BusiestMonthPage(data)
+                11 -> BusiestHourPage(data)
+                12 -> FinalPage(data)
+                13 -> ClosingCTAPage(onShare, onReplay, onClose)
             }
         }
     }
@@ -601,7 +665,7 @@ fun FinalPage(data: com.example.callrecap.data.model.YearRecap) {
                 modifier = Modifier.padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                SummaryRow("${data.totalCalls}", "Calls")
+                SummaryRow("${data.conversations}", "Conversations")
                 Divider(color = Color.White.copy(alpha = 0.2f))
                 SummaryRow("${data.totalDuration / 60}m", "Minutes")
                 Divider(color = Color.White.copy(alpha = 0.2f))
@@ -807,7 +871,89 @@ fun LongestCallPage(data: com.example.callrecap.data.model.YearRecap) {
     }
 }
 @Composable
-fun ClosingCTAPage(onClose: () -> Unit) {
+fun BusiestMonthPage(data: com.example.callrecap.data.model.YearRecap) {
+    ChartPage(
+        emoji = "🗓️",
+        title = "YOUR BUSIEST MONTH",
+        headline = monthName(data.busiestMonth),
+        values = (1..12).map { month -> data.callsByMonth.find { it.month == month }?.callCount ?: 0 },
+        labels = listOf("J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D")
+    )
+}
+
+@Composable
+fun BusiestHourPage(data: com.example.callrecap.data.model.YearRecap) {
+    ChartPage(
+        emoji = "⏰",
+        title = "YOUR PEAK HOUR",
+        headline = hourLabel(data.busiestHour),
+        values = (0..23).map { hour -> data.callsByHour.find { it.hour == hour }?.callCount ?: 0 },
+        labels = (0..23).map { hour -> if (hour % 6 == 0) hourLabel(hour) else "" }
+    )
+}
+
+@Composable
+fun ChartPage(emoji: String, title: String, headline: String, values: List<Int>, labels: List<String>) {
+    val peak = values.max().coerceAtLeast(1)
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Text(emoji, style = MaterialTheme.typography.displayLarge.copy(fontSize = 64.sp))
+
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            color = Color.White.copy(alpha = 0.7f),
+            letterSpacing = 5.sp,
+            textAlign = TextAlign.Center
+        )
+
+        Text(
+            text = headline,
+            style = MaterialTheme.typography.displayMedium,
+            color = Color.White,
+            fontWeight = FontWeight.Black
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(180.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.Bottom
+        ) {
+            values.forEach { value ->
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(value.toFloat() / peak)
+                        .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
+                        .background(Color.White.copy(alpha = if (value == peak) 1f else 0.5f))
+                )
+            }
+        }
+
+        // Rendered side by side with the bars; wide hour labels may overflow their own slot
+        Row(modifier = Modifier.fillMaxWidth()) {
+            labels.forEach { label ->
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.TopStart) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.7f),
+                        softWrap = false,
+                        overflow = TextOverflow.Visible
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ClosingCTAPage(onShare: () -> Unit, onReplay: () -> Unit, onClose: () -> Unit) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(32.dp)
@@ -828,13 +974,22 @@ fun ClosingCTAPage(onClose: () -> Unit) {
             color = Color.White.copy(alpha = 0.8f),
             textAlign = TextAlign.Center
         )
-//
-//        Button(
-//            onClick = onClose,
-//            colors = ButtonDefaults.buttonColors(containerColor = Color.White)
-//        ) {
-//            Text("Done", color = Color.Black, fontWeight = FontWeight.Bold)
-//        }
+
+        Button(
+            onClick = onShare,
+            colors = ButtonDefaults.buttonColors(containerColor = Color.White)
+        ) {
+            Text("Share", color = Color.Black, fontWeight = FontWeight.Bold)
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            TextButton(onClick = onReplay) {
+                Text("Replay", color = Color.White)
+            }
+            TextButton(onClick = onClose) {
+                Text("Done", color = Color.White)
+            }
+        }
     }
 }
 
